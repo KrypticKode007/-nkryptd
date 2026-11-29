@@ -11,7 +11,7 @@ logging.basicConfig(level=logging.INFO, format='[%(asctime)s] [STEALTH_WS_GATEWA
 
 class IncognitoWebSocketGateway:
     """Branch incognito-gateway: Employs transport cloaking to disguise websocket streams."""
-    def __init__(self, host='0.0.0.0', port=19999):
+    def __init__(self, host='127.0.0.1', port=19999):
         self.host = host
         self.port = port
         self.moat = HardenedASTPayloadMoat()
