@@ -269,7 +269,7 @@ def run_hardened_monolith(port=8080):
     # Fire up the background exporter loop safely
     exporter_worker = threading.Thread(target=run_metrics_exporter_loop, daemon=True)
     exporter_worker.start()
-    server = HTTPServer(('0.0.0.0', port), HeadlessDefenseMonolith)
+    server = HTTPServer(('127.0.0.1', port), HeadlessDefenseMonolith)
     print(f"[+] Hardened CPython Telemetry Monolith online on port {port}...")
     server.serve_forever()
 if __name__ == "__main__":
