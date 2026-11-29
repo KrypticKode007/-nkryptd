@@ -95,7 +95,7 @@ class HeadlessEntropyPool:
             _ = sum(math.sin(x) for x in range(50))
             t1 = time.perf_counter_ns()
             jitter_delta = (t1 - t0) & 0xFF
-            entropy_accumulator.append(jitter_delta ^ token_bytes(1))
+            entropy_accumulator.append(jitter_delta ^ token_bytes(1)[0])
         return bytes(entropy_accumulator)
 
 
@@ -269,7 +269,8 @@ def run_hardened_monolith(port=8080):
     # Fire up the background exporter loop safely
     exporter_worker = threading.Thread(target=run_metrics_exporter_loop, daemon=True)
     exporter_worker.start()
-    server = HTTPServer(('127.0.0.1', port), HeadlessDefenseMonolith)
+    bind_host = os.environ.get("BIND_HOST", "127.0.0.1")
+    server = HTTPServer((bind_host, port), HeadlessDefenseMonolith)
     print(f"[+] Hardened CPython Telemetry Monolith online on port {port}...")
     server.serve_forever()
 if __name__ == "__main__":
