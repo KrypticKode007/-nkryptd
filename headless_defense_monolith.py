@@ -17,7 +17,7 @@ import urllib.parse
 from pathlib import Path
 from collections import Counter
 from secrets import token_bytes
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -65,6 +65,15 @@ class ProductionTelemetryCore:
         with self._lock:
             if metric_key in self.metrics:
                 self.metrics[metric_key] += 1
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "engine_status": "RESILIENT",
+                "uptime_seconds": int(time.time() - self.start_time),
+                "timestamp_epoch": time.time(),
+                "counters": dict(self.metrics),
+            }
 
     def export_metrics_json(self):
         with self._lock:
@@ -290,8 +299,9 @@ class AutonomousShieldSentinel:
         return entry_id
 
 
-class CoreHTTPServer(HTTPServer):
+class CoreHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
+    daemon_threads = True
 
 
 def make_handler(sentinel: AutonomousShieldSentinel):
@@ -316,6 +326,20 @@ def make_handler(sentinel: AutonomousShieldSentinel):
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(b'{"status":"ok"}')
+                return
+            if self.path == "/v1/metrics":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(json.dumps(global_telemetry.snapshot()).encode("utf-8"))
+                return
+            if self.path in ("/", "/dashboard"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+                self.end_headers()
+                self.wfile.write(DASHBOARD_HTML.encode("utf-8"))
                 return
             self.send_error(404, "Not Found")
 
@@ -371,6 +395,85 @@ def make_handler(sentinel: AutonomousShieldSentinel):
 
     return HardenedHandler
 
+
+
+DASHBOARD_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>nkryptd | Zero-Trust Cyber-Resilience Telemetry</title>
+<style>
+  :root { --bg:#0b0f17; --card:#131a26; --border:#1f2a3d; --text:#e6edf3; --muted:#8b949e; --green:#2ea043; --red:#f85149; --cyan:#58a6ff; }
+  * { box-sizing:border-box; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text); }
+  .wrap { max-width:960px; margin:0 auto; }
+  .hdr { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding-bottom:16px; margin-bottom:24px; }
+  .badge { background:rgba(46,160,67,.15); color:#3fb950; border:1px solid rgba(46,160,67,.4); padding:4px 12px; border-radius:999px; font-size:13px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px; margin-bottom:24px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:18px; }
+  .lbl { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  .val { font-size:28px; font-weight:700; margin-top:8px; color:var(--cyan); }
+  .val.danger { color:var(--red); }
+  .val.ok { color:#3fb950; }
+  .probe { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:18px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
+  input { flex:1; min-width:220px; background:#0b0f17; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:10px; }
+  button { background:#1f6feb; color:#fff; border:0; border-radius:6px; padding:10px 16px; cursor:pointer; font-weight:600; }
+  button.atk { background:#da3633; }
+  pre { background:#0b0f17; border:1px solid var(--border); border-radius:6px; padding:12px; overflow:auto; font-size:12px; margin-top:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div><h2 style="margin:0">nkryptd // Zero-Trust Defense Console</h2><div style="color:var(--muted);font-size:13px;margin-top:4px">ThreadingHTTPServer &bull; AST Structural Moat &bull; AES-256-GCM + libc.memset</div></div>
+    <span class="badge" id="status">RESILIENT</span>
+  </div>
+  <div class="grid">
+    <div class="card"><div class="lbl">Clean Events Sealed</div><div class="val ok" id="clean">0</div></div>
+    <div class="card"><div class="lbl">Threats Neutralized</div><div class="val danger" id="blocked">0</div></div>
+    <div class="card"><div class="lbl">Shield Intercepts</div><div class="val" id="shaker">0</div></div>
+    <div class="card"><div class="lbl">Heap Wipes (memset)</div><div class="val" id="wipes">0</div></div>
+  </div>
+  <div class="probe">
+    <div class="lbl">Live Moat Probe Simulator (/v1/events)</div>
+    <div class="row">
+      <input id="msg" value="telemetry heartbeat nominal" placeholder="Enter test payload...">
+      <button onclick="sendProbe(document.getElementById('msg').value)">Send Clean</button>
+      <button class="atk" onclick="sendProbe(&quot;__import__('os').system('id'); DROP TABLE secured_ledger;&quot;)">Fire RCE + SQLi</button>
+    </div>
+    <pre id="out">Ready. Polling /v1/metrics every 1.5s...</pre>
+  </div>
+</div>
+<script>
+async function refresh() {
+  try {
+    const r = await fetch('/v1/metrics');
+    const d = await r.json();
+    document.getElementById('status').textContent = d.engine_status + ' (' + d.uptime_seconds + 's)';
+    document.getElementById('clean').textContent = d.counters.clean_events_processed;
+    document.getElementById('blocked').textContent = d.counters.allergy_signatures_neutralized;
+    document.getElementById('shaker').textContent = d.counters.shaker_protocol_invocations;
+    document.getElementById('wipes').textContent = d.counters.cpython_memset_clears;
+  } catch (e) {}
+}
+async function sendProbe(message) {
+  const r = await fetch('/v1/events', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({message})
+  });
+  const text = await r.text();
+  document.getElementById('out').textContent = 'HTTP ' + r.status + ' -> ' + text;
+  refresh();
+}
+setInterval(refresh, 1500);
+refresh();
+</script>
+</body>
+</html>
+"""
 
 HeadlessDefenseMonolith = None
 

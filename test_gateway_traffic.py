@@ -64,6 +64,10 @@ class IntegrationTests(unittest.TestCase):
                 try:
                     with urlopen(f"http://127.0.0.1:{port}/healthz") as response:
                         self.assertEqual(json.load(response)["status"], "ok")
+                    with urlopen(f"http://127.0.0.1:{port}/dashboard") as response:
+                        self.assertIn("Zero-Trust Defense Console", response.read().decode("utf-8"))
+                    with urlopen(f"http://127.0.0.1:{port}/v1/metrics") as response:
+                        self.assertEqual(json.load(response)["engine_status"], "RESILIENT")
                     req = Request(f"http://127.0.0.1:{port}/v1/events", data=json.dumps({"message":"hello"}).encode(), headers={"Content-Type":"application/json"}, method="POST")
                     with urlopen(req) as response:
                         self.assertEqual(json.load(response)["sanitized_message"], "hello")
