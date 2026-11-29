@@ -20,7 +20,7 @@ from kryptic_websocket_gateway import IncognitoWebSocketGateway
 
 class CoreTests(unittest.TestCase):
     def test_validator_accepts_plain_text_and_rejects_exploit(self):
-        moat = HardenedASTPayloadMoat()
+        moat = HardenedASTPayloadMoat(strict=True)
         self.assertEqual(moat.secure_parse_payload("hello"), "hello")
         with self.assertRaises(PayloadRejected):
             moat.secure_parse_payload("__import__('os').system('id'); DROP TABLE secured_ledger;")

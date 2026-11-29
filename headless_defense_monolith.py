@@ -4,6 +4,8 @@ import sys
 import re
 import gc
 import ast
+import html
+import hmac
 import json
 import time
 import math
@@ -11,11 +13,11 @@ import sqlite3
 import hashlib
 import threading
 import ctypes
-import urllib.request
+import urllib.parse
+from pathlib import Path
 from collections import Counter
 from secrets import token_bytes
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from scrambler import runtime_scrambler 
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -23,22 +25,31 @@ try:
 except ImportError:
     HAS_AESGCM = False
 
-# Load platform-specific standard C library wrapper
 if sys.platform == "win32":
     libc = ctypes.cdll.msvcrt
 else:
     libc = ctypes.CDLL(None)
 
-# Static Pre-Ingestion Signatures: Allergic to known shellcode and injection heuristics
+EXPECTED_API_TOKEN = os.environ.get("NKRYPTD_API_TOKEN", "")
+
 MALICIOUS_SIGNATURES = [
-    re.compile(r'(?i)(union\s+select|select\s+.*\s+from|insert\s+into)'), 
-    re.compile(r'(?i)(<script|javascript:|onerror=|onload=)'),          
-    re.compile(r'(\.\./|\.\.\\)'),                                       
-    re.compile(r'(\.\*\|\||&&|\$\(|\bexec\b|\bsystem\b|\bpassthru\b)')    
+    re.compile(r'(?i)(union\s+select|select\s+.*\s+from|insert\s+into|drop\s+table|delete\s+from)'),
+    re.compile(r'(?i)(<script|javascript:|onerror\s*=|onload\s*=)'),
+    re.compile(r'(\.\./|\.\.\\)'),
+    re.compile(r'(\|\||&&|\$\(|`|\bexec\b|\bsystem\b|\bpassthru\b|__import__)')
 ]
 
+SAFE_AST_NODES = (
+    ast.Module, ast.Expression, ast.Expr, ast.Constant, ast.Dict, ast.List, ast.Tuple, ast.Set,
+    ast.Name, ast.Load, ast.UnaryOp, ast.UAdd, ast.USub
+)
+
+
+class PayloadRejected(ValueError):
+    """Raised when strict validation rejects a malicious or malformed payload."""
+
+
 class ProductionTelemetryCore:
-    """Provides atomic metric state tracking with an isolated file exporter loop."""
     def __init__(self, export_path="/app/data/metrics.json"):
         self._lock = threading.Lock()
         self.export_path = export_path
@@ -56,7 +67,6 @@ class ProductionTelemetryCore:
                 self.metrics[metric_key] += 1
 
     def export_metrics_json(self):
-        """Atomically serializes metrics to a tempfile and renames it to prevent corruption."""
         with self._lock:
             payload = {
                 "engine_status": "RESILIENT",
@@ -64,21 +74,22 @@ class ProductionTelemetryCore:
                 "timestamp_epoch": time.time(),
                 "counters": dict(self.metrics)
             }
-        
         try:
+            parent_dir = os.path.dirname(self.export_path)
+            if parent_dir and not os.path.exists(parent_dir):
+                return
             tmp_path = f"{self.export_path}.tmp"
             with open(tmp_path, "w") as f:
                 json.dump(payload, f, indent=4)
-            os.replace(tmp_path, self.export_path) # Atomic replacement over live layout
+            os.replace(tmp_path, self.export_path)
         except Exception:
-            pass # Suppress logging mutations inside core defense layers
+            pass
 
 
 class CPythonSecureWiper:
-    """Invokes low-level C memory overrides to destroy data on the CPython heap."""
     @staticmethod
     def deep_zero_buffer(target: bytearray):
-        if not isinstance(target, bytearray):
+        if not isinstance(target, bytearray) or len(target) == 0:
             return
         buffer_address = (ctypes.c_char * len(target)).from_buffer(target)
         libc.memset(buffer_address, 0, len(target))
@@ -86,7 +97,6 @@ class CPythonSecureWiper:
 
 
 class HeadlessEntropyPool:
-    """Harvests fine-grained execution fluctuations to defeat entropy starvation."""
     @staticmethod
     def harvest_jitter_entropy(bytes_needed: int = 32) -> bytes:
         entropy_accumulator = bytearray()
@@ -101,50 +111,107 @@ class HeadlessEntropyPool:
 
 class PolymorphicMemoryScrambler:
     def __init__(self):
-        self.scramble_salt = HeadlessEntropyPool.harvest_jitter_entropy(16)
+        self.scramble_salt = token_bytes(16)
 
     def dynamic_xor_mask(self, raw_bytes: bytearray) -> bytearray:
-        mask = HeadlessEntropyPool.harvest_jitter_entropy(len(raw_bytes))
+        mask = token_bytes(len(raw_bytes))
         return bytearray(b ^ m for b, m in zip(raw_bytes, mask))
 
-    def shuffle_text_matrix(self, clean_bytes: bytearray) -> tuple:
+    def shuffle_text_matrix(self, clean_data) -> tuple:
+        if isinstance(clean_data, str):
+            clean_bytes = bytearray(clean_data.encode('utf-8'))
+        else:
+            clean_bytes = bytearray(clean_data)
         scrambled = self.dynamic_xor_mask(clean_bytes)
-        matrix_hash = hashlib.sha256(scrambled + self.scramble_salt).hexdigest()
-        return scrambled, matrix_hash
+        matrix_hash = hashlib.sha256(scrambled + self.scramble_salt + token_bytes(8)).hexdigest()
+        return bytes(scrambled), matrix_hash
+
+
+def normalize_for_screening(raw_text: str) -> str:
+    normalized = raw_text
+    for _ in range(3):
+        decoded = html.unescape(urllib.parse.unquote(normalized))
+        if decoded == normalized:
+            break
+        normalized = decoded
+    return normalized
 
 
 class HardenedASTPayloadMoat:
-    def __init__(self):
-        self.banned_ast_nodes = (ast.Import, ast.ImportFrom, ast.Global, ast.With)
-        self.max_tree_depth = 50 
+    def __init__(self, strict: bool = False):
+        self.max_tree_depth = 30
+        self.max_input_length = 8192
+        self.strict = strict
 
     def _check_depth_and_nodes(self, node, current_depth=0) -> bool:
-        if current_depth > self.max_tree_depth: return False
-        if isinstance(node, self.banned_ast_nodes): return False
+        if current_depth > self.max_tree_depth or not isinstance(node, SAFE_AST_NODES):
+            return False
         for child in ast.iter_child_nodes(node):
-            if not self._check_depth_and_nodes(child, current_depth + 1): return False
+            if not self._check_depth_and_nodes(child, current_depth + 1):
+                return False
         return True
 
-    def secure_parse_payload(self, text_input: str) -> str:
-        try:
-            parsed_tree = ast.parse(f"def evaluate():\n    pass\n    # {text_input}")
-            if not self._check_depth_and_nodes(parsed_tree):
+    def secure_parse_payload(self, text_input: str, strict: bool | None = None) -> str:
+        enforce = self.strict if strict is None else strict
+        if not isinstance(text_input, str) or len(text_input) > self.max_input_length:
+            if enforce:
+                raise PayloadRejected("Invalid payload type or length")
+            return "[PAYLOAD_LENGTH_ABORT]"
+
+        normalized = normalize_for_screening(text_input)
+        for signature in MALICIOUS_SIGNATURES:
+            if signature.search(normalized):
+                if enforce:
+                    raise PayloadRejected("Malicious signature neutralized")
                 return "[CRITICAL_AST_INJECTION_NEUTRALIZED]"
-            cleaned = text_input
-            sql_blocks = ["DROP TABLE", "INSERT INTO", "SELECT ", "DELETE FROM"]
-            for token in sql_blocks:
-                if token in cleaned.upper():
-                    cleaned = cleaned.replace(token, "[PROTECTED_BLOCK]")
-            return cleaned
+
+        try:
+            parsed_tree = ast.parse(text_input, mode="eval")
+            if not self._check_depth_and_nodes(parsed_tree):
+                if enforce:
+                    raise PayloadRejected("Unsafe AST node detected")
+                return "[CRITICAL_AST_INJECTION_NEUTRALIZED]"
         except SyntaxError:
-            return "[INVALID_SYNTAX_ABORT]"
+            pass
+        except (ValueError, RecursionError, MemoryError):
+            if enforce:
+                raise PayloadRejected("AST complexity limit exceeded")
+            return "[CRITICAL_AST_INJECTION_NEUTRALIZED]"
+
+        cleaned = text_input
+        for token in ["DROP TABLE", "INSERT INTO", "SELECT ", "DELETE FROM", "UNION SELECT"]:
+            if re.search(re.escape(token), cleaned, flags=re.IGNORECASE):
+                if enforce:
+                    raise PayloadRejected("SQL keyword blocked")
+                cleaned = re.sub(re.escape(token), "[PROTECTED_BLOCK]", cleaned, flags=re.IGNORECASE)
+        return cleaned
 
 
 class AESEncryptedNarrativeLedger:
-    def __init__(self, db_connection):
-        self.conn = db_connection
+    def __init__(self, db_target, key_path: str | Path | None = None, master_key: bytes | None = None):
+        if not HAS_AESGCM:
+            raise RuntimeError("cryptography library required for AES-256-GCM encryption")
         self.scrambler = PolymorphicMemoryScrambler()
-        self.rotated_key = HeadlessEntropyPool.harvest_jitter_entropy(32)
+        self._owns_conn = False
+        if isinstance(db_target, sqlite3.Connection):
+            self.conn = db_target
+        else:
+            self.conn = sqlite3.connect(str(db_target), check_same_thread=False)
+            self._owns_conn = True
+
+        if key_path is not None:
+            kp = Path(key_path)
+            if kp.exists():
+                self.rotated_key = kp.read_bytes()
+            else:
+                self.rotated_key = token_bytes(32)
+                kp.write_bytes(self.rotated_key)
+                os.chmod(kp, 0o600)
+        elif master_key is not None:
+            self.rotated_key = master_key
+        else:
+            self.rotated_key = HeadlessEntropyPool.harvest_jitter_entropy(32)
+
         self._init_secure_schema()
 
     def _init_secure_schema(self):
@@ -156,23 +223,16 @@ class AESEncryptedNarrativeLedger:
         """)
         self.conn.commit()
 
-    def polymorphically_commit(self, timestamp: str, raw_text: str):
-        moat = HardenedASTPayloadMoat()
+    def polymorphically_commit(self, timestamp: str, raw_text: str) -> int:
+        moat = HardenedASTPayloadMoat(strict=False)
         sanitized_str = moat.secure_parse_payload(raw_text)
-        
         clean_buffer = bytearray(sanitized_str.encode('utf-8'))
-        scrambled_bytes, verification_hash = self.scrambler.shuffle_text_matrix(clean_buffer)
-
-        if HAS_AESGCM:
+        try:
             aesgcm = AESGCM(self.rotated_key)
-            nonce = HeadlessEntropyPool.harvest_jitter_entropy(12)
-            encrypted_payload = aesgcm.encrypt(nonce, bytes(scrambled_bytes), verification_hash.encode('utf-8'))
-        else:
-            nonce = HeadlessEntropyPool.harvest_jitter_entropy(8)
-            encrypted_payload = bytes([b ^ nonce[i % len(nonce)] for i, b in enumerate(scrambled_bytes)])
-
-        CPythonSecureWiper.deep_zero_buffer(clean_buffer)
-        CPythonSecureWiper.deep_zero_buffer(scrambled_bytes)
+            nonce = token_bytes(12)
+            encrypted_payload = aesgcm.encrypt(nonce, bytes(clean_buffer), timestamp.encode('utf-8'))
+        finally:
+            CPythonSecureWiper.deep_zero_buffer(clean_buffer)
 
         cursor = self.conn.cursor()
         cursor.execute(
@@ -180,99 +240,160 @@ class AESEncryptedNarrativeLedger:
             (timestamp, encrypted_payload, nonce)
         )
         self.conn.commit()
+        return cursor.lastrowid
 
-class HeadlessDefenseMonolith(BaseHTTPRequestHandler):
-    def log_message(self, format, *args):
-        pass
+    def read_entry(self, entry_id: int) -> str:
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT timestamp, encrypted_blob, nonce FROM secured_ledger WHERE id = ?", (entry_id,))
+        row = cursor.fetchone()
+        if not row:
+            raise KeyError(f"Entry {entry_id} not found")
+        timestamp, encrypted_blob, nonce = row
+        plaintext = AESGCM(self.rotated_key).decrypt(nonce, encrypted_blob, timestamp.encode('utf-8'))
+        return plaintext.decode('utf-8')
 
-    def _execute_shaker_protocol(self, threat_signature: str):
-        print(f"\n[!!!] ALLERGIC REACTION TRIPPED BY SIGNATURE: [{threat_signature}]")
-        
-        # Atomically track metrics before executing binary drop
+
+class AutonomousShieldSentinel:
+    """Self-healing integrity & ingestion sentinel coordinating AST moat and AES-GCM ledger."""
+    def __init__(self, manifest: dict | None = None, db_conn=None, data_dir: str | Path | None = None):
+        self.manifest = manifest or {}
+        self.moat = HardenedASTPayloadMoat(strict=True)
+        if db_conn is not None:
+            self.ledger = AESEncryptedNarrativeLedger(db_conn)
+        else:
+            base = Path(data_dir) if data_dir else Path(".")
+            base.mkdir(parents=True, exist_ok=True)
+            self.ledger = AESEncryptedNarrativeLedger(base / "sentience_core_ledger.db", base / "ledger.key")
+
+    def verify_integrity(self, active_source: str) -> bool:
+        expected = self.manifest.get("core_blueprint")
+        if not expected:
+            return True
+        actual = hashlib.sha256(active_source.encode('utf-8')).hexdigest()
+        return hmac.compare_digest(actual, expected)
+
+    def rotate_keys(self):
+        self.ledger.rotated_key = HeadlessEntropyPool.harvest_jitter_entropy(32)
         global_telemetry.increment_metric("shaker_protocol_invocations")
-        global_telemetry.export_metrics_json()
 
-        try:
-            self.connection.shutdown(2)
-            self.connection.close()
-        except Exception:
+    def inspect_and_commit(self, message: str, active_source: str | None = None) -> tuple[int, str]:
+        if active_source is not None and not self.verify_integrity(active_source):
+            self.rotate_keys()
+        sanitized = self.moat.secure_parse_payload(message, strict=True)
+        entry_id = self.ledger.polymorphically_commit(str(time.time()), sanitized)
+        global_telemetry.increment_metric("clean_events_processed")
+        return entry_id, sanitized
+
+    def process_defensive_cycle(self, payload: dict, active_source: str | None = None) -> int:
+        msg = payload.get("message", "")
+        entry_id, _ = self.inspect_and_commit(msg, active_source=active_source)
+        return entry_id
+
+
+class CoreHTTPServer(HTTPServer):
+    allow_reuse_address = True
+
+
+def make_handler(sentinel: AutonomousShieldSentinel):
+    class HardenedHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
             pass
 
-        gc.set_threshold(0)
-        for _ in range(3):
+        def _reject(self, status_code: int, reason: str):
+            global_telemetry.increment_metric("shaker_protocol_invocations")
+            global_telemetry.export_metrics_json()
             gc.collect()
+            self.send_response(status_code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": reason}).encode('utf-8'))
+            self.close_connection = True
 
-        print("[+] Shaker protocol active. Re-executing fresh process memory map image...")
-        os.execv(sys.executable, [sys.executable] + sys.argv)
-
-    def do_POST(self):
-        if self.path == "/v1/events":
-            content_length = int(self.headers.get('Content-Length', 0))
-            if content_length > 524288:
-                self.send_error(413, "Payload Limits Exceeded")
-                return
-
-            raw_network_buffer = bytearray(self.rfile.read(content_length))
-            decoded_input_str = raw_network_buffer.decode('utf-8')
-
-            # Pre-Ingestion Allergy Screening
-            for signature in MALICIOUS_SIGNATURES:
-                if signature.search(decoded_input_str):
-                    global_telemetry.increment_metric("allergy_signatures_neutralized")
-                    CPythonSecureWiper.deep_zero_buffer(raw_network_buffer)
-                    self._execute_shaker_protocol(signature.pattern)
-                    return
-
-            scrambled_payload = bytearray(decoded_input_str.encode('utf-8'))
-            CPythonSecureWiper.deep_zero_buffer(raw_network_buffer)
-
-            try:
-                decrypted_json = json.loads(scrambled_payload.decode('utf-8'))
-                
-                if "token" not in decrypted_json and "message" not in decrypted_json:
-                    global_telemetry.increment_metric("allergy_signatures_neutralized")
-                    CPythonSecureWiper.deep_zero_buffer(scrambled_payload)
-                    self._execute_shaker_protocol("ANOMALOUS_PAYLOAD_SCHEMA")
-                    return
-
-                with sqlite3.connect("sentience_core_ledger.db") as conn:
-                    ledger = AESEncryptedNarrativeLedger(conn)
-                    event_msg = decrypted_json.get("message", json.dumps(decrypted_json))
-                    ledger.polymorphically_commit(str(time.time()), event_msg)
-
-                # Successful processing updates
-                CPythonSecureWiper.deep_zero_buffer(scrambled_payload)
-                global_telemetry.increment_metric("clean_events_processed")
-
+        def do_GET(self):
+            if self.path == "/healthz":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(b'{"status":"event_processed"}')
+                self.wfile.write(b'{"status":"ok"}')
+                return
+            self.send_error(404, "Not Found")
 
-            except json.JSONDecodeError:
-                CPythonSecureWiper.deep_zero_buffer(scrambled_payload)
-                self.send_error(400, "Malformed Structure")
+        def do_POST(self):
+            if self.path != "/v1/events":
+                self.send_error(404, "Not Found")
+                return
+            try:
+                content_length = int(self.headers.get('Content-Length', 0))
+            except ValueError:
+                self._reject(400, "invalid_content_length")
+                return
+            if content_length <= 0 or content_length > 524288:
+                self._reject(413, "payload_limit_exceeded")
+                return
+
+            raw_buffer = bytearray(self.rfile.read(content_length))
+            try:
+                decoded_str = raw_buffer.decode('utf-8')
+                payload = json.loads(decoded_str)
+                if not isinstance(payload, dict):
+                    self._reject(400, "invalid_json_object")
+                    return
+
+                auth_header = self.headers.get("Authorization", "")
+                bearer = auth_header[7:] if auth_header.startswith("Bearer ") else ""
+                provided_token = str(payload.get("token", bearer))
+                if EXPECTED_API_TOKEN and not hmac.compare_digest(provided_token, EXPECTED_API_TOKEN):
+                    global_telemetry.increment_metric("allergy_signatures_neutralized")
+                    self._reject(401, "unauthorized")
+                    return
+
+                event_msg = payload.get("message", "")
+                if not isinstance(event_msg, str):
+                    self._reject(400, "invalid_message_type")
+                    return
+
+                _, sanitized = sentinel.inspect_and_commit(event_msg)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                resp = json.dumps({"status": "event_processed", "sanitized_message": sanitized})
+                self.wfile.write(resp.encode('utf-8'))
+            except PayloadRejected as exc:
+                global_telemetry.increment_metric("allergy_signatures_neutralized")
+                self._reject(403, str(exc))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._reject(400, "malformed_json")
             except Exception:
-                CPythonSecureWiper.deep_zero_buffer(scrambled_payload)
-                self._execute_shaker_protocol("UNHANDLED_RUNTIME_EXCEPTION")
+                self._reject(500, "internal_error")
+            finally:
+                CPythonSecureWiper.deep_zero_buffer(raw_buffer)
+
+    return HardenedHandler
+
+
+HeadlessDefenseMonolith = None
+
 
 def run_metrics_exporter_loop():
-    """Runs a detached background thread to continually export system state to the shared file map."""
     while True:
         global_telemetry.export_metrics_json()
         time.sleep(2)
 
-# Global tracking initialization
 
 global_telemetry = ProductionTelemetryCore()
+default_sentinel = AutonomousShieldSentinel()
+HeadlessDefenseMonolith = make_handler(default_sentinel)
+
+
 def run_hardened_monolith(port=8080):
-    # Fire up the background exporter loop safely
     exporter_worker = threading.Thread(target=run_metrics_exporter_loop, daemon=True)
     exporter_worker.start()
     bind_host = os.environ.get("BIND_HOST", "127.0.0.1")
-    server = HTTPServer((bind_host, port), HeadlessDefenseMonolith)
-    print(f"[+] Hardened CPython Telemetry Monolith online on port {port}...")
+    server = CoreHTTPServer((bind_host, port), HeadlessDefenseMonolith)
+    print(f"[+] Hardened CPython Telemetry Monolith online on {bind_host}:{port}...")
     server.serve_forever()
+
+
 if __name__ == "__main__":
     run_hardened_monolith()
-                    
