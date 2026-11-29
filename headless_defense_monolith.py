@@ -75,6 +75,31 @@ class ProductionTelemetryCore:
                 "counters": dict(self.metrics),
             }
 
+    def prometheus_exposition(self) -> str:
+        snap = self.snapshot()
+        c = snap["counters"]
+        lines = [
+            "# HELP nkryptd_up Whether the nkryptd defense engine is healthy (1 = resilient).",
+            "# TYPE nkryptd_up gauge",
+            "nkryptd_up 1",
+            "# HELP nkryptd_uptime_seconds Total uptime of the nkryptd engine in seconds.",
+            "# TYPE nkryptd_uptime_seconds gauge",
+            f"nkryptd_uptime_seconds {snap['uptime_seconds']}",
+            "# HELP nkryptd_clean_events_total Total clean payloads validated and sealed in AES-256-GCM ledger.",
+            "# TYPE nkryptd_clean_events_total counter",
+            f"nkryptd_clean_events_total {c.get('clean_events_processed', 0)}",
+            "# HELP nkryptd_threats_neutralized_total Total malicious payloads blocked by canonicalization, AST moat, or auth.",
+            "# TYPE nkryptd_threats_neutralized_total counter",
+            f"nkryptd_threats_neutralized_total {c.get('allergy_signatures_neutralized', 0)}",
+            "# HELP nkryptd_shield_intercepts_total Total defensive shield and key-rotation protocol invocations.",
+            "# TYPE nkryptd_shield_intercepts_total counter",
+            f"nkryptd_shield_intercepts_total {c.get('shaker_protocol_invocations', 0)}",
+            "# HELP nkryptd_heap_memset_clears_total Total CPython mutable buffer zeroing operations via libc.memset.",
+            "# TYPE nkryptd_heap_memset_clears_total counter",
+            f"nkryptd_heap_memset_clears_total {c.get('cpython_memset_clears', 0)}",
+        ]
+        return "\n".join(lines) + "\n"
+
     def export_metrics_json(self):
         with self._lock:
             payload = {
@@ -333,6 +358,13 @@ def make_handler(sentinel: AutonomousShieldSentinel):
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(json.dumps(global_telemetry.snapshot()).encode("utf-8"))
+                return
+            if self.path == "/metrics":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(global_telemetry.prometheus_exposition().encode("utf-8"))
                 return
             if self.path in ("/", "/dashboard"):
                 self.send_response(200)
