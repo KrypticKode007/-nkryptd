@@ -30,7 +30,9 @@ services:
       context: .
       dockerfile: Dockerfile.nkryptd
     container_name: nkryptd-incognito-gateway
-    command: ["python3", "kryptic_websocket_gateway.py"]
+    command: ["kryptic_websocket_gateway.py"]
+    healthcheck:
+      disable: true
     restart: always
     read_only: true
     pids_limit: 128
