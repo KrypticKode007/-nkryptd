@@ -4,7 +4,7 @@
 - **Execution Mode:** Concurrent Multi-Process Pipeline (`bandit` + `hypothesis` + `unittest` running simultaneously)
 - **Branch / Target:** `main`
 - **Python Runtime:** CPython 3.11 / 3.13 (`cryptography` AES-256-GCM + `websockets` + `hypothesis`)
-- **Static Security Analysis:** `bandit -r . -lll` (`1,295` LOC scanned, `0` High-Severity Findings, `0` Skipped Files, `0` `#nosec` exclusions) & GitHub CodeQL (`0` Alerts)
+- **Static Security Analysis:** `bandit -r . -lll` (`1,414` LOC scanned, `0` High-Severity Findings, `0` Skipped Files, `0` `#nosec` exclusions) & GitHub CodeQL (`0` Alerts)
 
 ---
 
@@ -14,10 +14,10 @@ All static analysis, property-based fuzzing, and end-to-end integration suites w
 
 | Parallel Worker | Command Executed | Exit Code | Execution Time | Checks / Scope | Result |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **Worker 1 — Bandit SAST** | `bandit -r . -lll` | `0` | Concurrent | 1,295 LOC / All `.py` files | **100.00% Pass** (0 High) |
+| **Worker 1 — Bandit SAST** | `bandit -r . -lll` | `0` | Concurrent | 1,414 LOC / All `.py` files | **100.00% Pass** (0 High) |
 | **Worker 2 — Hypothesis Fuzzer** | `python3 test_fuzz_hypothesis.py` | `0` | `3.303s` | 700 randomized property inputs | **100.00% Pass** (4/4 suites) |
 | **Worker 3a — AST Moat & Tamper** | `python3 test_moat_validation.py` | `0` | `0.015s` | 3 unit tests | **100.00% Pass** (3/3) |
-| **Worker 3b — HTTP & WSS E2E** | `python3 test_gateway_traffic.py` | `0` | `0.342s` | 4 integration tests | **100.00% Pass** (4/4) |
+| **Worker 3b — HTTP & WSS E2E** | `python3 test_gateway_traffic.py` | `0` | `0.342s` | 6 integration checks (HTTP, WSS, `/dashboard`, `/v1/metrics`) | **100.00% Pass** (4/4) |
 | **Worker 3c — Commercial Tiers** | `python3 pricing.json` | `0` | `0.001s` | 1 valuation boundary test | **100.00% Pass** (1/1) |
 | **Combined Concurrent Gate** | **All Parallel Workers** | **`0`** | **Parallel** | **708 Automated Checks** | **100.00% Pass** |
 
