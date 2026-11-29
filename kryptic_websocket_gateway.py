@@ -20,7 +20,7 @@ class IncognitoWebSocketGateway:
 
     def calculate_stealth_handshake(self, key: str) -> str:
         guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-        return base64.b64encode(hashlib.sha1((key + guid).encode('utf-8')).digest()).decode('utf-8')
+        return base64.b64encode(hashlib.sha1((key + guid).encode('utf-8'), usedforsecurity=False).digest()).decode('utf-8')
 
     def parse_incognito_frame(self, data: bytes) -> str:
         if len(data) < 6: return ""
