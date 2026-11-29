@@ -1,2 +1,3 @@
 cryptography>=42.0.0,<47
 websockets>=12.0,<16
+hypothesis>=6.100.0

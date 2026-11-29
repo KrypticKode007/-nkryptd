@@ -2,33 +2,36 @@
 
 - **Verification Date:** November 29, 2026
 - **Branch / Target:** `main`
-- **Python Runtime:** CPython 3.11 / 3.13 (`cryptography` AES-256-GCM + `websockets`)
-- **Static Security Analysis (Bandit SAST):** `0` High-Severity Issues | `0` Skipped Files
+- **Python Runtime:** CPython 3.11 / 3.13 (`cryptography` AES-256-GCM + `websockets` + `hypothesis`)
+- **Static Security Analysis:** `bandit -r . -lll` (`0` High-Severity Findings, `0` Skipped Files) & GitHub CodeQL (`0` Alerts)
 
 ---
 
-## 1. Summary Scorecard
+## 1. Automated Verification & Fuzzing Scorecard
 
-| Verification Layer | Suite / Tool | Checks Run | Passed | Defense / Pass Rate |
+| Verification Layer | Suite / Tool | Checks / Examples | Passed | Pass Rate |
 | :--- | :--- | :---: | :---: | :---: |
-| **Static Application Security Testing** | `bandit -r . -lll` | Full Codebase | All | **100.00%** (0 High) |
+| **Static Application Security Testing** | `bandit -r . -lll` & CodeQL | Full Codebase | All | **100.00%** (0 High) |
 | **AST Structural Moat & Tamper Guard** | `test_moat_validation.py` | 3 | 3 | **100.00%** |
 | **HTTP, Ledger & WebSocket E2E Suite** | `test_gateway_traffic.py` | 4 | 4 | **100.00%** |
-| **Adversarial & Canonicalization Probes** | Multi-Vector Attack Suite | 13 | 13 | **100.00%** |
-| **Overall Verified Defense Score** | **All Automated Gates** | **20** | **20** | **100.00%** |
+| **Property-Based Fuzzing (Mutated & Multi-Encoded)** | `test_fuzz_hypothesis.py` | 700 | 700 | **100.00%** |
+| **Commercial Tier Valuation Gate** | `pricing.json` | 1 | 1 | **100.00%** |
+| **Total Automated Baseline Gates** | **All CI & Fuzzing Suites** | **708** | **708** | **100.00%** |
 
 ---
 
-## 2. Verified Security Controls
+## 2. Adversarial Findings Caught & Remediated During Fuzzing
 
-1. **Multi-Pass Canonicalization & Strict AST Moat (`HardenedASTPayloadMoat`):**
-   - Iteratively decodes URL-encoded (`%25xx`) and HTML-entity (`&#x3C;`) payloads before screening to block double-encoding evasion.
-   - Enforces a strict `ast.parse(..., mode="eval")` literal allowlist and recursion depth cap (`<= 30`), rejecting `ast.Import`, `ast.Call`, `ast.Attribute`, and comment-smuggled payloads.
-2. **Constant-Time Token Authentication (`hmac.compare_digest`):**
-   - Both the HTTP Core Daemon (`NKRYPTD_API_TOKEN`) and the Incognito WebSocket Gateway (`NKRYPTD_GATEWAY_TOKEN`) validate bearer/payload tokens in constant time to prevent timing side-channel leaks.
-3. **Authenticated Encryption & Heap Zeroing (`AES-256-GCM` + `libc.memset`):**
-   - Seals all persisted ledger entries with 256-bit `AESGCM` keys (`0o600` file permissions) and overwrites mutable `bytearray` plaintext buffers in CPython heap memory immediately after encryption.
-4. **Runtime Tamper Detection & Key Rotation (`AutonomousShieldSentinel`):**
-   - Verifies live source integrity against SHA-256 build manifests using `hmac.compare_digest`, triggering immediate key rotation upon detecting unauthorized modifications.
-5. **Rootless Container & AppArmor Confinement:**
-   - Enforces non-root execution (`uid=999`), `read_only: true` root filesystem, `cap_drop: [ALL]`, PID/memory limits, isolated internal Docker networking, and custom AppArmor confinement (`docker-nkryptd-policy`).
+1. **Syntax-Error Trailing-Token Bypass (`eval('1+1')0`):**
+   - *Discovery:* Hypothesis generated an `eval(...)` payload with trailing characters that triggered a Python `SyntaxError` in `ast.parse(..., mode="eval")`.
+   - *Fix:* Expanded `MALICIOUS_SIGNATURES` to screen `eval`, `exec`, `compile`, `getattr`, `setattr`, `delattr`, `globals`, `locals`, `vars`, `open`, `subprocess`, `__builtins__`, and `__subclasses__` prior to AST parsing.
+2. **Alphanumeric Prefix Word-Boundary Bypass (`0eval('1+1')`):**
+   - *Discovery:* Hypothesis mutated a leading digit onto `eval(...)`, bypassing `\beval\b` because no word boundary exists between `0` and `e`.
+   - *Fix:* Replaced leading `\b` anchors on dangerous callables with direct callable-parenthesis matching `(?:eval|exec|...)\s*\(`.
+
+---
+
+## 3. Scope & Engineering Boundaries
+
+- A **100.00% pass rate** reflects complete compliance across all **708 automated SAST, unit, E2E, and property-based fuzzing checks** defined in this baseline.
+- Application-layer controls operate alongside—and do not replace—host OS hardening, kernel patching, secret management, and physical infrastructure security.

@@ -36,7 +36,7 @@ MALICIOUS_SIGNATURES = [
     re.compile(r'(?i)(union\s+select|select\s+.*\s+from|insert\s+into|drop\s+table|delete\s+from)'),
     re.compile(r'(?i)(<script|javascript:|onerror\s*=|onload\s*=)'),
     re.compile(r'(\.\./|\.\.\\)'),
-    re.compile(r'(\|\||&&|\$\(|`|\bexec\b|\bsystem\b|\bpassthru\b|__import__)')
+    re.compile(r'(?i)(\|\||&&|\$\(|`|(?:eval|exec|compile|system|passthru|getattr|setattr|delattr|globals|locals|vars|open|subprocess|__import__|__builtins__|__subclasses__)\s*\(|__import__|__builtins__|__subclasses__)')
 ]
 
 SAFE_AST_NODES = (
