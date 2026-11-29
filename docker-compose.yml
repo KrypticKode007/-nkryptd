@@ -52,6 +52,30 @@ services:
     networks:
       - nkryptd_internal
 
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: nkryptd-prometheus
+    restart: always
+    read_only: true
+    pids_limit: 128
+    mem_limit: 512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.listen-address=127.0.0.1:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus:rw
+    depends_on:
+      - headless_daemon
+    networks:
+      - nkryptd_internal
+
   nginx_edge:
     image: nginx:1.27-alpine
     container_name: nkryptd-nginx-edge
@@ -81,6 +105,9 @@ services:
       - incognito_gateway
     networks:
       - nkryptd_internal
+
+volumes:
+  prometheus_data:
 
 networks:
   nkryptd_internal:
