@@ -1,39 +1,82 @@
 # nkryptd
 
-`nkryptd` is an enterprise-grade cyber-resilience engine designed to protect corporate repositories and consensus payloads through a multi-layered defensive framework.
+**Zero-Trust Cyber-Resilience & Telemetry Defense Engine**
 
-## Technical Architecture Blueprint
+`nkryptd` is a hardened, self-contained ingestion and cryptographic ledger engine built for high-assurance environments. It inspects untrusted HTTP and WebSocket traffic through multi-pass canonicalization, strict AST structural validation, constant-time token authentication, CPython heap zeroing, and AES-256-GCM storage—wrapped in rootless, AppArmor-confined Docker containers.
 
-The engine operates across containerized services handling traffic through a structured ingestion and defense pipeline:
-* **Edge & Gateway Layer:** Inbound traffic passes via TLS 1.3 / Protected WSS through an Nginx Edge Proxy to the Core HTTP Daemon (`headless_defense_monolith.py`) and Async WebSocket Gateway (`kryptic_websocket_gateway.py`).
-* **Processing & Defense Pipeline:** Data flows sequentially through Pre-Ingestion Allergy Screening, a Hardened AST Structural Moat, a Polymorphic Memory Scrambler, a CPython Low-Level Secure Wiper, and an AES-256-GCM Hardware-Sealed Ledger.
+---
 
-## Multi-Tiered Security Hardening Matrices
+## Architecture & Defense Pipeline
 
-1. **Inbound Ingestion Allergy Filter:** Screens payloads using static regex filters to block SQL Injection (SQLi), Cross-Site Scripting (XSS), and Remote Code Execution (RCE) vectors prior to parsing.
-2. **The Mechanical Shaker Protocol:** Drops malicious or anomalous attacks by performing immediate socket disruption (`SHUT_RDWR`), dispatching async threat telemetry, scrambling memory entropy variables via `os.urandom`, executing deterministic garbage collection, and hot-reloading the clean daemon memory mapping via `os.execv`.
-3. **CPython Low-Level Memory Destruction:** Converts network frames into mutable `bytearray` allocations and uses `ctypes` to invoke `libc.memset` for explicit zeroing (`\x00`) of raw heap memory addresses immediately after processing finishes.
-4. **Hardened AST Structural Moat:** Validates data via `ast.parse` to block high-risk language primitives (such as `ast.Import` and `ast.Global`) and enforces node depth limits to mitigate recursion attacks.
+```text
+[Client TLS 1.3 / WSS]
+         │
+         ▼
+┌──────────────────────────────────────────────────────────┐
+│  Nginx Edge Proxy (nginx.conf)                           │
+│  • TLS 1.3 Only • Rate & Conn Limits • 512KB Body Cap    │
+└──────────────┬───────────────────────────┬───────────────┘
+               │ (Internal Bridge)         │ (Internal Bridge)
+               ▼                           ▼
+┌────────────────────────────┐  ┌──────────────────────────┐
+│ Core HTTP Monolith (:8080) │  │ WebSocket Gateway (:19999)│
+│ headless_defense_monolith  │  │ kryptic_websocket_gateway │
+└──────────────┬─────────────┘  └────────────┬─────────────┘
+               └──────────────┬──────────────┘
+                              ▼
+     1. Constant-Time Token Auth (hmac.compare_digest)
+     2. Iterative URL / HTML Canonicalization
+     3. Strict AST Literal Moat & Regex Allergy Filter
+     4. Runtime SHA-256 Integrity Check & Hot Key Rotation
+     5. AES-256-GCM Ledger Seal + libc.memset Heap Zeroing
+```
 
-## Branch Topologies & Service Layout
+---
 
-* **`headless_defense_monolith.py` (`main`):** Manages core data ingestion, schedules health monitoring loops, registers thread-safe atomic counters, and signs audit entries.
-* **`kryptic_9999_actuator.py` (`9999.99-actuator`):** Coordinates multi-threaded validation and queuing pipelines using thread execution pools.
-* **`kryptic_websocket_gateway.py` (`incognito-gateway`):** Handles streaming WebSocket nodes with constant-time token validation via `hmac.compare_digest`.
+## Core Security Controls
 
-## Production Deployment Checklist
+- **Multi-Pass Canonicalization & Strict AST Moat (`HardenedASTPayloadMoat`):** Unescapes nested URL and HTML encodings prior to screening, enforces an `8 KB` payload ceiling, and restricts `ast.parse(..., mode="eval")` to safe literal nodes (`depth <= 30`) to neutralize SQLi, XSS, and Python code injection.
+- **Constant-Time Authentication (`hmac.compare_digest`):** Enforces timing-safe token validation across both HTTP (`NKRYPTD_API_TOKEN`) and WebSocket (`NKRYPTD_GATEWAY_TOKEN`) ingestion endpoints.
+- **AES-256-GCM Sealed Ledger & Heap Zeroing (`AESEncryptedNarrativeLedger`):** Encrypts persisted records with 256-bit keys stored with `0o600` permissions and zeroes raw `bytearray` plaintext buffers in CPython memory via `ctypes` + `libc.memset`.
+- **Self-Healing Tamper Guard (`AutonomousShieldSentinel`):** Continuously verifies active code hashes against a signed manifest and rotates encryption keys immediately if source variance is detected.
+- **Defense-in-Depth Container Isolation:** Runs as unprivileged user `nkryptd` (`uid=999`) with `read_only: true`, `no-new-privileges:true`, `cap_drop: [ALL]`, PID/memory quotas, and a custom AppArmor profile (`docker-nkryptd-policy`).
 
-* **Local Environment Setup:** Forge proxy certificates and verify runtime dependencies with:
-  ```bash
-  ./generate_certs.sh
-  python3 verify_dependencies.py
-  python3 finalize_production.py
-  ```
-* **Automation Automation Automation Pipeline:** Run your full pre-flight audit, build sequence, infrastructure initialization, and active fuzzing test suite using:
-  ```bash
-  make
-  ```
-* **Critical Production Constraints:** Enforces `read_only: true`, `no-new-privileges:true`, `cap_drop: [ALL]` (retaining only `NET_BIND_SERVICE`), and custom AppArmor policies (`docker-nkryptd-policy`) to restrict host-kernel access.
+---
+
+## Quick Start & Verification
+
+### 1. Local Setup & Automated Test Suites
+```bash
+pip install -r requirements.txt bandit
+bandit -r . -lll
+python3 test_moat_validation.py
+python3 test_gateway_traffic.py
+```
+
+### 2. Production Container Deployment
+```bash
+cp .env.example .env
+# Edit .env and set strong 32-byte hex values for NKRYPTD_API_TOKEN and NKRYPTD_GATEWAY_TOKEN
+./generate_certs.sh
+docker compose -f docker-compose.yml -f docker-compose.security.yml up -d --build
+```
+
+---
+
+## Repository Map
+
+| File | Role |
+| :--- | :--- |
+| `headless_defense_monolith.py` | Core HTTP server, AST moat, CPython wiper, AES-256-GCM ledger, and `AutonomousShieldSentinel` |
+| `kryptic_websocket_gateway.py` | Async WebSocket gateway with constant-time token verification |
+| `kryptic_9999_actuator.py` | Multi-threaded integrity verification and payload routing pool |
+| `nginx.conf` | TLS 1.3 edge reverse proxy with rate limiting and security headers |
+| `Dockerfile.nkryptd` | Multi-stage Alpine build running as unprivileged user `nkryptd` (`uid=999`) |
+| `docker-compose.yml` | Isolated internal bridge network with read-only rootfs and resource limits |
+| `docker-nkryptd-policy` | Custom AppArmor kernel confinement profile |
+| `VERIFIED_PROOF_OF_EXECUTION.md` | Verified test results, SAST audit summary, and defense benchmark |
+
+---
 
 ## License
 
