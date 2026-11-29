@@ -9,3 +9,8 @@ data/
 *.sqlite3
 *.db
 .coverage
+
+# Ignore local cryptographic keys and SQLite databases
+*.key
+*.db
+*.sqlite3
