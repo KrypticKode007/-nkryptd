@@ -261,7 +261,7 @@ class AutonomousShieldSentinel:
         if db_conn is not None:
             self.ledger = AESEncryptedNarrativeLedger(db_conn)
         else:
-            base = Path(data_dir) if data_dir else Path(".")
+            base = Path(data_dir or os.environ.get("NKRYPTD_DATA_DIR", "."))
             base.mkdir(parents=True, exist_ok=True)
             self.ledger = AESEncryptedNarrativeLedger(base / "sentience_core_ledger.db", base / "ledger.key")
 
