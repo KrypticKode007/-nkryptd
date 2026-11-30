@@ -72,6 +72,7 @@ docker compose -f docker-compose.yml -f docker-compose.security.yml up -d --buil
 | `kryptic_9999_actuator.py` | Multi-threaded integrity verification and payload routing pool |
 | `nginx.conf` | TLS 1.3 edge reverse proxy with rate limiting and security headers |
 | `prometheus.yml` | Hardened Prometheus scraper polling `/metrics` on the internal bridge |
+| `grafana/dashboards/nkryptd-soc-dashboard.json` | Auto-provisioned 6-panel Grafana SOC telemetry dashboard |
 | `Dockerfile.nkryptd` | Multi-stage Alpine build running as unprivileged user `nkryptd` (`uid=999`) |
 | `docker-compose.yml` | Isolated internal bridge network with read-only rootfs and resource limits |
 | `docker-nkryptd-policy` | Custom AppArmor kernel confinement profile |

@@ -48,3 +48,10 @@ All static analysis, property-based fuzzing, and end-to-end integration suites w
 
 - A **100.00% pass rate** reflects complete compliance across all **708 automated SAST, unit, E2E, and property-based fuzzing checks** executed concurrently in this baseline.
 - Application-layer controls operate alongside—and do not replace—host OS hardening, kernel patching, secret management, and physical infrastructure security.
+
+---
+
+## 4. Full Observability Stack (`v2.4.0`)
+
+- **Prometheus Exposition (`GET /metrics`):** Verified live metric counters (`nkryptd_up`, `nkryptd_clean_events_total`, `nkryptd_threats_neutralized_total`, `nkryptd_shield_intercepts_total`, and `nkryptd_heap_memset_clears_total`).
+- **Auto-Provisioned Grafana SOC Dashboard (`grafana/dashboards/nkryptd-soc-dashboard.json`):** 6-panel live dashboard bound to `localhost:3000` with read-only container isolation.
