@@ -1,0 +1,77 @@
+{
+  "uid": "nkryptd-zero-trust-soc",
+  "title": "nkryptd — Zero-Trust Cyber-Resilience & Telemetry SOC",
+  "tags": ["nkryptd", "security", "zero-trust", "prometheus"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Engine Status",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "nkryptd-prometheus" },
+      "targets": [{ "expr": "nkryptd_up", "refId": "A" }],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "RESILIENT", "color": "green" }, "0": { "text": "OFFLINE", "color": "red" } } }
+          ]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Engine Uptime",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "nkryptd-prometheus" },
+      "targets": [{ "expr": "nkryptd_uptime_seconds", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "s", "color": { "mode": "fixed", "fixedColor": "blue" } } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Clean Events Sealed (AES-256-GCM)",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "nkryptd-prometheus" },
+      "targets": [{ "expr": "nkryptd_clean_events_total", "refId": "A" }],
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Threats Neutralized (AST / Auth / Canonicalizer)",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "nkryptd-prometheus" },
+      "targets": [{ "expr": "nkryptd_threats_neutralized_total", "refId": "A" }],
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "red" } } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Ingestion & Threat Neutralization Rate (events/sec)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "nkryptd-prometheus" },
+      "targets": [
+        { "expr": "rate(nkryptd_clean_events_total[1m])", "legendFormat": "Clean Sealed / sec", "refId": "A" },
+        { "expr": "rate(nkryptd_threats_neutralized_total[1m])", "legendFormat": "Threats Blocked / sec", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops" } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "CPython Heap Zeroing (libc.memset) & Shield Intercepts",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "nkryptd-prometheus" },
+      "targets": [
+        { "expr": "nkryptd_heap_memset_clears_total", "legendFormat": "Heap memset Clears", "refId": "A" },
+        { "expr": "nkryptd_shield_intercepts_total", "legendFormat": "Shield Intercepts", "refId": "B" }
+      ]
+    }
+  ]
+}
